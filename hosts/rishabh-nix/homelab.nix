@@ -235,26 +235,19 @@ in
     script = ''
       set -uo pipefail
       ${common}
-      REBOOT_MARKER=/run/homelab/win11-reboot
 
       stdbuf -oL virsh event --all --loop --timestamp | while IFS= read -r EVENT; do
         case "$EVENT" in
-          *"event 'reboot' for domain"*win11*)
-            touch "$REBOOT_MARKER"
-            ;;
-          *"for domain"*win11*"Started"*)
-            rm -f "$REBOOT_MARKER"
-            ;;
           *"for domain"*win11*"Crashed"*)
             set_state crashed "Windows stopped responding"
             ;;
           *"for domain"*win11*"Stopped"*)
             (
-              # Reboots briefly pass through Stopped; let them come back.
+              # on_reboot=restart resets in place, so guest reboots never
+              # emit Stopped. No reboot marker: Windows Update reboots and
+              # then shuts down, and a marker would swallow that shutdown.
+              # The settle + domstate check covers any odd transient stop.
               sleep 5
-              if [ -e "$REBOOT_MARKER" ] && [ $(( $(date +%s) - $(stat -c %Y "$REBOOT_MARKER") )) -le 120 ]; then
-                exit 0
-              fi
               [ "$(domstate)" = "shut off" ] || exit 0
               # Stopping the unit runs the handoff (its ExecStop sees the VM
               # already off). Mid-start or mid-stop, the unit handles it
