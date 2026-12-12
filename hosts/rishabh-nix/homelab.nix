@@ -57,7 +57,10 @@ let
     # VM cores out of deep C-states (cheap wakeups for the guest), 0 to let
     # them sleep normally.
     split_cpus() {
-      systemctl set-property --runtime system.slice user.slice init.scope AllowedCPUs="$1"
+      # set-property takes one unit per call.
+      for UNIT in system.slice user.slice init.scope; do
+        systemctl set-property --runtime "$UNIT" AllowedCPUs="$1" || true
+      done
       echo "$2" > /sys/devices/virtual/workqueue/cpumask 2>/dev/null || true
       echo "$2" > /proc/irq/default_smp_affinity 2>/dev/null || true
       # Some IRQs (kernel-managed ones) refuse a new affinity; that's fine.
@@ -194,6 +197,18 @@ let
       set_state error "GPU did not return to Linux. Reboot to recover"
     fi
   '';
+
+  # Finishes a handoff the stop script didn't, once the VM is really off.
+  recover = pkgs.writeShellScript "win11-recover" ''
+    set -uo pipefail
+    ${common}
+    [ -e ${windowsMarker} ] && [ "$(domstate)" = "shut off" ] || exit 0
+    if give_back; then
+      set_state homelab ""
+    else
+      set_state error "GPU did not return to Linux. Reboot to recover"
+    fi
+  '';
 in
 {
   # ---------------------------------------------------------
@@ -201,8 +216,10 @@ in
   # ---------------------------------------------------------
   systemd.services.win11 = {
     description = "Windows 11 (owns the GPU while active)";
-    requires = [ "define-win11-vm.service" "libvirtd.service" ];
-    wants = [ "network-online.target" ];
+    # define-win11-vm is only wanted: with requires, a switch that restarts
+    # it (any nixpkgs bump changes its script) would stop Windows too.
+    wants = [ "define-win11-vm.service" "network-online.target" ];
+    requires = [ "libvirtd.service" ];
     # Stop order on host shutdown is the reverse: Windows goes down over
     # SSH before the network or libvirtd do.
     after = [ "define-win11-vm.service" "libvirtd.service" "network.target" "network-online.target" ];
@@ -214,6 +231,10 @@ in
       RemainAfterExit = true;
       ExecStart = start;
       ExecStop = stop;
+      # Runs even when ExecStop failed or was killed (it was SIGKILLed
+      # mid-handoff on 2026-12-12). No-op after a clean stop: the marker is
+      # gone by then.
+      ExecStopPost = recover;
       TimeoutStartSec = "3min";
       TimeoutStopSec = "5min";
     };
