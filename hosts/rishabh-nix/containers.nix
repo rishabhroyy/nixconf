@@ -232,6 +232,21 @@ in
       volumes = hokagoVolumes;
     };
 
+    # Jellyfin-compatible API for Infuse: http://hokago:8096 on the tailnet.
+    # Stateless translator over the hokago API -- no env file, mounts or GPU.
+    hokago-jellyfin = {
+      image = "ghcr.io/rishabhroyy/hokago:latest";
+      dependsOn = [ "hokago" ];
+      extraOptions = [
+        "--network=container:tailscale-hokago"
+      ];
+      environment = {
+        HOKAGO_API_URL = "http://127.0.0.1:3000";
+        HOKAGO_JELLYFIN_PORT = "8096";
+      };
+      cmd = [ "sh" "-c" "exec node apps/jellyfin/dist/index.js" ];
+    };
+
     hokago-proxy = proxy "hokago" 3000;
 
     # ---------------------------------------------------------
