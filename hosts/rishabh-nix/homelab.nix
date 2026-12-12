@@ -94,6 +94,7 @@ let
     # marker is gone after the first run.
     give_back() {
       [ -e ${windowsMarker} ] || return 0
+      echo 1 > /proc/sys/kernel/panic_on_oops || true
       echo 0 > ${hugepagesPath} || true
       split_cpus "${cpus.all}" "${cpus.allMask}" 0
       if systemctl is-system-running 2>/dev/null | grep -qE 'stopping'; then
@@ -105,7 +106,9 @@ let
         readlink /sys/bus/pci/devices/${gpu}/driver 2>/dev/null | grep -q amdgpu && break
         sleep 1
       done
-      console_bind 1
+      # No console_bind 1 here: rebinding fbcon to the re-probed amdgpu
+      # oopsed in fbcon_cursor on 6.18 (2026-12-12), dying with the console
+      # lock held and wedging logind, VTs and reboot until a power cycle.
       rm -f ${windowsMarker}
       # Even without the GPU, the rest of homelab.target may still be useful.
       systemctl start --no-block homelab.target
@@ -130,6 +133,9 @@ let
     }
 
     touch ${windowsMarker}
+    # An oops shouldn't reboot the host out from under Windows; give_back
+    # turns it back on.
+    echo 0 > /proc/sys/kernel/panic_on_oops || true
     set_state starting "Handing the GPU to Windows"
     # One call, so it waits for every member's stop job, not just the target.
     systemctl stop homelab.target $(systemctl show -p Wants --value homelab.target)
@@ -323,6 +329,15 @@ in
     description = "Homelab mode (GPU workloads and the kiosk)";
     wantedBy = [ "multi-user.target" ];
     unitConfig.ConditionPathExists = "!${windowsMarker}";
+  };
+
+  # In homelab mode a kernel oops reboots the host after 10 s instead of
+  # leaving it half-wedged (2026-12-12: an oops held the console lock and
+  # locked out SSH until a power cycle). win11.service turns this off while
+  # Windows runs. A switch that changes sysctls re-applies it mid-session.
+  boot.kernel.sysctl = {
+    "kernel.panic_on_oops" = 1;
+    "kernel.panic" = 10;
   };
 
   systemd.tmpfiles.rules = [
