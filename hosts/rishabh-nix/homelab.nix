@@ -361,25 +361,28 @@ in
     user = "kiosk";
     environment.WLR_DRM_DEVICES = "/dev/dri/homelab-gpu";
     program = pkgs.writeShellScript "homelab-kiosk" ''
-      PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gawk wlr-randr curl ])}
+      PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gawk wlr-randr curl jq ])}
 
       # cage stretches the window across every monitor. Keep only the one
       # picked on the dashboard (/var/lib/homelab-dashboard/display, first
-      # monitor by name if unset) and switch the rest off; re-checked every
-      # 2 s, so a pick or a hotplug applies on its own.
+      # monitor by name if unset) and switch the rest off. Every 2 s it
+      # compares the monitors actually on with that pick, not the list of
+      # names: a monitor waking up got switched back on by cage without its
+      # name ever leaving the list, which stretched the page across both.
       (
-        APPLIED=""
         while :; do
-          OUTPUTS="$(wlr-randr | awk '/^[^ ]/ { print $1 }' | sort)"
+          STATE="$(wlr-randr --json 2>/dev/null)"
+          OUTPUTS="$(printf '%s' "$STATE" | jq -r '.[].name' 2>/dev/null | sort)"
+          ON="$(printf '%s' "$STATE" | jq -r '.[] | select(.enabled) | .name' 2>/dev/null | sort)"
           WANT="$(cat /var/lib/homelab-dashboard/display 2>/dev/null)"
           printf '%s\n' "$OUTPUTS" | grep -qx "$WANT" || WANT="$(printf '%s\n' "$OUTPUTS" | head -n1)"
-          KEY="$WANT $(echo $OUTPUTS)"
-          if [ -n "$OUTPUTS" ] && [ "$KEY" != "$APPLIED" ]; then
+          if [ -n "$OUTPUTS" ] && [ "$ON" != "$WANT" ]; then
             ARGS=""
             for O in $OUTPUTS; do
               if [ "$O" = "$WANT" ]; then ARGS="$ARGS --output $O --on"; else ARGS="$ARGS --output $O --off"; fi
             done
-            wlr-randr $ARGS && APPLIED="$KEY"
+            echo "kiosk: on [$(echo $ON)], want [$WANT]"
+            wlr-randr $ARGS
           fi
           sleep 2
         done
