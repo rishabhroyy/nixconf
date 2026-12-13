@@ -1,0 +1,35 @@
+# agentbox: the one long-lived container coding agents work in (agentbox.nix).
+# Only system packages live here, and agents may apt-install more: those
+# land in the container's own layer on the SSD. Everything user-level (Claude
+# Code, the Orca server, npm globals, repos, logins) lives in /home/dev, a
+# bind mount, and updates itself (update-orca, agentbox-update).
+#
+# Changing this file builds a new image and recreates the container on the
+# next start: packages agents installed by hand are gone, /home/dev stays.
+FROM docker.io/library/ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      sudo ca-certificates curl wget gnupg git git-lfs gh openssh-client \
+      jq ripgrep fd-find tmux less nano procps psmisc lsof unzip zip xz-utils \
+      build-essential python3 python3-venv python3-pip \
+      openjdk-25-jdk nodejs npm ffmpeg \
+      sway xwayland libgl1-mesa-dri libegl1 libgl1 libglx-mesa0 mesa-vulkan-drivers \
+ && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu's image ships uid 1000 as "ubuntu"; podman maps the host's agent
+# user onto it (--userns keep-id:uid=1000), so files in /home/dev are owned
+# by agent on the host. Passwordless sudo is fine: root here is still only
+# agent outside.
+RUN usermod -l dev -d /home/dev ubuntu && groupmod -n dev ubuntu \
+ && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev && chmod 0440 /etc/sudoers.d/dev
+
+COPY sway.conf /etc/agentbox/sway.conf
+COPY profile.sh /etc/profile.d/agentbox.sh
+COPY entrypoint.sh /usr/local/bin/agentbox-entrypoint
+COPY update-orca.sh /usr/local/bin/update-orca
+RUN chmod 0755 /usr/local/bin/agentbox-entrypoint /usr/local/bin/update-orca
+
+USER dev
+WORKDIR /home/dev
+CMD ["/usr/local/bin/agentbox-entrypoint"]

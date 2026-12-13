@@ -528,12 +528,25 @@ in
       set -eu
       [ "$(id -u)" = 0 ] || exec /run/wrappers/bin/sudo "$0" "$@"
       case "''${1:-status}" in
-        on) exec systemctl start win11.service ;;
+        on)
+          # Same warning as the dashboard's Start Windows (agentbox.nix).
+          MSG="$(command -v agentbox >/dev/null && agentbox busy || true)"
+          if [ -n "$MSG" ] && [ "''${2:-}" != --force ]; then
+            echo "$MSG. Starting Windows stops them." >&2
+            if [ -t 0 ]; then
+              read -r -p "Start Windows anyway? [y/N] " ANSWER
+              case "$ANSWER" in y|Y|yes) ;; *) exit 1 ;; esac
+            else
+              echo "Use 'win on --force' to start anyway." >&2
+              exit 1
+            fi
+          fi
+          exec systemctl start win11.service ;;
         off) exec systemctl stop win11.service ;;
         baremetal) exec systemctl start homelab-baremetal.service ;;
         key) cat ${sshKey}.pub ;;
         status) cat /run/homelab/state.json 2>/dev/null || echo '{"mode":"homelab"}' ;;
-        *) echo "usage: win on|off|status|baremetal|key" >&2; exit 2 ;;
+        *) echo "usage: win on [--force]|off|status|baremetal|key" >&2; exit 2 ;;
       esac
     '')
     (pkgs.writeShellScriptBin "reboot-to-windows" ''exec win baremetal'')

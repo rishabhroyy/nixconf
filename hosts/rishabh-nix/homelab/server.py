@@ -24,6 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE_FILE = "/run/homelab/state.json"
+WINDOWS_MARKER = "/run/homelab/windows"
+AGENTBOX_DIR = "/run/agentbox"  # agentbox.nix
 ACTIONS = {
     "windows-start": ["systemctl", "start", "--no-block", "win11.service"],
     "windows-stop": ["systemctl", "stop", "--no-block", "win11.service"],
@@ -87,11 +89,12 @@ class Host:
 
     def loop(self):
         tick = 0
-        stacks = []
+        stacks, agentbox = [], None
         while True:
             try:
                 if tick % 3 == 0:
                     stacks = self.stacks()
+                    agentbox = self.agentbox()
                 snap = {
                     "host": {"name": socket.gethostname(), "uptime": float(read("/proc/uptime", "0").split()[0])},
                     "cpu": {"threads": self.cpu(), "temp": self.cpu_temp()},
@@ -100,6 +103,7 @@ class Host:
                     "net": self.net(),
                     "disks": self.disks(),
                     "stacks": stacks,
+                    "agentbox": agentbox,
                 }
                 with self.lock:
                     self.snapshot = snap
@@ -229,6 +233,18 @@ class Host:
         return [{"name": name, "state": stack_state([states.get(u, "unknown") for u in us])}
                 for name, us in sorted(stacks.items())]
 
+    def agentbox(self):
+        res = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", "agentbox.service"],
+                             capture_output=True, text=True, timeout=10)
+        files = {}
+        for name in ("status", "update"):
+            try:
+                files[name] = json.loads(read(f"{AGENTBOX_DIR}/{name}.json", ""))
+            except ValueError:
+                files[name] = None
+        return agentbox_view(res.stdout.strip(), files["status"], files["update"], time.time(),
+                             os.path.exists(WINDOWS_MARKER))
+
     def act(self, action):
         if action == "display-next":
             target = next_output(self.outputs(), read(self.display_file))
@@ -238,6 +254,26 @@ class Host:
             return True, ""
         res = subprocess.run(ACTIONS[action], capture_output=True, text=True, timeout=15)
         return res.returncode == 0, res.stderr.strip()
+
+
+def agentbox_view(unit, status, update, now, windows):
+    """agentbox.service's ActiveState + its status/update files -> the page's view.
+    Agents only count while the status file is fresh (written every 5 s); working
+    None means Orca couldn't be asked. Same rules as agentbox-busy in agentbox.nix."""
+    if windows:
+        state = "paused"
+    elif unit == "failed":
+        state = "failed"
+    elif unit == "active":
+        state = "running" if status and now - status.get("t", 0) < 20 else "starting"
+    elif unit in ("activating", "reloading"):
+        state = "starting"
+    else:
+        state = "stopped"
+    live = status if state == "running" else {}
+    return {"state": state, "working": live.get("working", 0),
+            "mem": live.get("mem"), "memMax": live.get("memMax"), "cpu": live.get("cpu"),
+            "update": update or None}
 
 
 class Demo:
@@ -310,6 +346,12 @@ class Demo:
             "display": {"outputs": ["DP-1", "HDMI-A-1"], "current": self.screen},
             "stacks": [{"name": n, "state": "partial" if n == "hokago" and int(t / 20) % 3 == 2 else "running"}
                        for n in self.STACKS],
+            # Busy for 30 s of every minute, to show the Start Windows warning.
+            "agentbox": agentbox_view("inactive" if win else "active",
+                                      {"t": time.time(), "working": 2 if int(t / 30) % 2 == 0 else 0,
+                                       "mem": int((6.2 + 0.4 * math.sin(t / 8)) * gib), "memMax": 16 * gib,
+                                       "cpu": round(18 + 8 * math.sin(t / 5), 1)},
+                                      {"t": time.time() - 5 * 3600, "ok": True, "message": ""}, time.time(), win),
         }
 
 
@@ -387,6 +429,14 @@ def selftest():
     assert next_output(["DP-1", "HDMI-A-1"], "HDMI-A-1") == "DP-1"
     assert next_output(["DP-1"], "gone") == "DP-1"
     assert next_output([], None) is None
+    fresh = {"t": 100, "working": 2, "mem": 5, "memMax": 9, "cpu": 3.5}
+    v = agentbox_view("active", fresh, None, 110, False)
+    assert (v["state"], v["working"]) == ("running", 2), v
+    assert agentbox_view("active", {**fresh, "working": None}, None, 110, False)["working"] is None
+    assert agentbox_view("active", fresh, None, 200, False)["state"] == "starting"  # stale file
+    assert agentbox_view("active", fresh, None, 110, True)["state"] == "paused"
+    assert agentbox_view("inactive", fresh, None, 110, False)["working"] == 0       # stopped: no tasks
+    assert agentbox_view("failed", None, None, 0, False)["state"] == "failed"
     print("selftest ok")
 
 

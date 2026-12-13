@@ -47,6 +47,7 @@ in
     ./vfio.nix
     ./homelab.nix
     ./sandbox-podman.nix
+    ./agentbox.nix
   ];
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

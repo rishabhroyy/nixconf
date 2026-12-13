@@ -76,6 +76,7 @@
   .net { grid-column: span 3; }
   .services { grid-column: span 6; }
   .storage { grid-column: span 6; }
+  .agents { grid-column: span 12; }
 
   /* Windows control: the one filled surface on the page */
   .windows {
@@ -93,6 +94,8 @@
   .windows .state { font-family: var(--display); font-size: 2.6rem; line-height: 1; letter-spacing: -0.02em; font-weight: 600; }
   .windows .detail { margin: 0; color: var(--muted); min-height: 2.9em; }
   .windows[data-mode="error"] .detail, .windows[data-mode="crashed"] .detail { color: var(--coral); }
+  .windows .detail.warn { color: var(--amber); }
+  .primary.armed { background: var(--amber); }
   .primary {
     width: 100%;
     border: 0;
@@ -180,6 +183,12 @@
   .st[data-s="failed"] { color: var(--coral); }
   .st[data-s="stopped"] .dot { background: var(--line); }
 
+  .agents .head { display: flex; align-items: baseline; gap: 0.8rem; margin-bottom: 0.9rem; }
+  .agents .head h2 { margin: 0; }
+  .agents .head .st { font-size: 0.85rem; color: var(--muted); display: inline-flex; align-items: center; gap: 0.4rem; }
+  .agents .note { margin: 0.9rem 0 0; color: var(--muted); font-size: 0.85rem; }
+  .agents .note.bad { color: var(--coral); }
+
   .disk + .disk { margin-top: 1rem; }
   .disk .row { display: flex; justify-content: space-between; margin-bottom: 0.4rem; }
   .disk .row span { color: var(--muted); }
@@ -212,7 +221,7 @@
   @media (max-width: 1100px) {
     .windows { grid-column: span 12; }
     .cores { grid-column: span 12; }
-    .memory, .services, .storage { grid-column: span 12; }
+    .memory, .services, .storage, .agents { grid-column: span 12; }
     .gpu, .net { grid-column: span 6; }
   }
   @media (max-width: 640px) {
@@ -292,6 +301,16 @@
       <h2>Storage</h2>
       <div id="disks"></div>
     </section>
+
+    <section class="agents">
+      <div class="head"><h2>Coding agents</h2><span class="st" id="ab-state"><i class="dot"></i></span></div>
+      <div class="figs">
+        <div class="fig"><b id="ab-working">–</b><span>agents working</span></div>
+        <div class="fig"><b id="ab-mem">–</b><span>memory</span></div>
+        <div class="fig"><b id="ab-cpu">–</b><span>processor</span></div>
+      </div>
+      <p class="note" id="ab-update"></p>
+    </section>
   </main>
 
   <footer>
@@ -311,6 +330,7 @@ const VM_CORES = [4, 5, 6, 7];
 const GiB = 1024 ** 3;
 let last = null;
 let pending = null;   // action sent, waiting for the state to catch up
+let winArmed = null;  // timer while Start Windows waits for a second tap (agents busy)
 
 const gb = (b) => (b / GiB).toFixed(b >= 100 * GiB ? 0 : 1);
 const rate = (b) => b >= 1e6 ? [(b / 1e6).toFixed(1), "MB/s"] : [(b / 1e3).toFixed(0), "kB/s"];
@@ -336,6 +356,14 @@ function buildMap() {
   map.insertAdjacentHTML("beforeend", `<div class="bracket" id="bracket">Used by Windows while it runs</div>`);
 }
 
+// What starting Windows would interrupt, as words, or "" if nothing
+// (same rules as agentbox-busy in agentbox.nix).
+function agentTasks(a) {
+  if (!a || a.state !== "running") return "";
+  if (a.working === null) return "Couldn't check whether agents are working";
+  return a.working ? `${a.working} agent${a.working > 1 ? "s" : ""} working` : "";
+}
+
 const STEPS = ["Handing the GPU to Windows", "Reserving memory", "Booting Windows"];
 
 function renderWindows(s) {
@@ -344,7 +372,8 @@ function renderWindows(s) {
   box.dataset.mode = mode;
   steps.hidden = mode !== "starting";
   btn.disabled = false;
-  btn.classList.remove("stop");
+  btn.classList.remove("stop", "armed");
+  detail.classList.remove("warn");
 
   if (pending && ((pending === "windows-start" && mode === "homelab") || (pending === "windows-stop" && ["windows", "crashed"].includes(mode)))) {
     // The request is in flight; the server hasn't reported the new state yet.
@@ -354,9 +383,11 @@ function renderWindows(s) {
   }
   pending = null;
 
+  const busy = agentTasks(s.agentbox);
   if (mode === "homelab") {
     $("win-state").textContent = "Off";
-    detail.textContent = "Takes the graphics card, 4 cores and 16 GB while it runs.";
+    detail.textContent = busy ? `${busy}. Starting Windows stops them.` : "Takes the graphics card, 4 cores and 16 GB while it runs.";
+    detail.classList.toggle("warn", !!busy);
     btn.textContent = "Start Windows";
   } else if (mode === "starting") {
     $("win-state").textContent = "Starting";
@@ -381,6 +412,10 @@ function renderWindows(s) {
     $("win-state").textContent = "Couldn't finish";
     detail.textContent = s.message || "Something went wrong.";
     btn.textContent = "Try starting again";
+  }
+  if (winArmed && ["homelab", "error"].includes(mode)) {
+    btn.textContent = "Tap again to stop them and start Windows";
+    btn.classList.add("armed");
   } else if (mode === "crashed") {
     $("win-state").textContent = "Crashed";
     detail.textContent = `${s.message || "Windows stopped responding"}. Resetting gives everything back to Linux.`;
@@ -456,6 +491,22 @@ function renderServices(list) {
     || `<li><span class="name">No services found</span></li>`;
 }
 
+const AB_WORD = { running: "Running", starting: "Starting", paused: "Paused while Windows runs", stopped: "Stopped", failed: "Failed" };
+const AB_DOT = { running: "running", starting: "partial", paused: "stopped", stopped: "stopped", failed: "failed" };
+function renderAgents(a) {
+  const st = a?.state || "stopped", live = st === "running";
+  $("ab-state").dataset.s = AB_DOT[st];
+  $("ab-state").innerHTML = `<i class="dot"></i>${AB_WORD[st] || esc(st)}`;
+  $("ab-working").textContent = live && a.working != null ? a.working : "–";
+  $("ab-mem").innerHTML = live && a.mem != null ? `${gb(a.mem)}<small>${a.memMax ? ` of ${gb(a.memMax)} GB` : "GB"}</small>` : "–";
+  $("ab-cpu").innerHTML = live && a.cpu != null ? `${Math.round(a.cpu)}<small>%</small>` : "–";
+  const u = a?.update, note = $("ab-update");
+  note.classList.toggle("bad", !!u && !u.ok);
+  note.textContent = !u ? "Updates nightly when no agent is working."
+    : u.ok ? `Last updated ${span(Date.now() / 1000 - u.t)} ago.`
+    : `Last update failed${u.message ? `: ${u.message}` : ""}. See agentbox logs.`;
+}
+
 function renderDisks(list) {
   $("disks").innerHTML = (list || []).map((d) => {
     const pct = d.used / d.total * 100;
@@ -480,6 +531,7 @@ function render(s) {
   renderNet(s.net);
   renderServices(s.stacks);
   renderDisks(s.disks);
+  renderAgents(s.agentbox);
   const outs = s.display?.outputs || [];
   $("screen").hidden = outs.length < 2;
   $("screen").title = s.display?.current ? `The dashboard is on ${s.display.current}` : "";
@@ -514,6 +566,14 @@ async function act(action) {
 
 $("win-btn").addEventListener("click", () => {
   const stop = last && ["windows", "stopping", "crashed"].includes(last.mode);
+  // Agents mid-task: first tap arms, a second within 4 s starts Windows.
+  if (!stop && agentTasks(last?.agentbox) && !winArmed) {
+    winArmed = setTimeout(() => { winArmed = null; renderWindows(last); }, 4000);
+    renderWindows(last);
+    return;
+  }
+  clearTimeout(winArmed);
+  winArmed = null;
   pending = stop ? "windows-stop" : "windows-start";
   renderWindows(last);
   act(pending).then(poll);
