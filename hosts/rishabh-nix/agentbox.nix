@@ -30,7 +30,8 @@ let
   src = ./agentbox;
   image = "localhost/agentbox:${builtins.substring 11 12 "${src}"}";
 
-  path = with pkgs; [ coreutils util-linux podman jq gnugrep config.services.tailscale.package ];
+  # /run/wrappers: setuid newuidmap/newgidmap, which rootless podman needs.
+  path = [ "/run/wrappers" ] ++ (with pkgs; [ coreutils util-linux podman jq gnugrep config.services.tailscale.package ]);
   common = ''
     export XDG_RUNTIME_DIR=/run/user/${toString uid}
     # podman as agent; build temp on the SSD (it defaults to /var/tmp).
