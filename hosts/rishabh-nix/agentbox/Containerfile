@@ -25,6 +25,9 @@ RUN usermod -l dev -d /home/dev ubuntu && groupmod -n dev ubuntu \
  && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev && chmod 0440 /etc/sudoers.d/dev
 
 COPY sway.conf /etc/agentbox/sway.conf
+# Claude Code, highest precedence (agents can't override): no Co-Authored-By
+# or "Generated with Claude Code" on commits and PRs.
+COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY profile.sh /etc/profile.d/agentbox.sh
 COPY entrypoint.sh /usr/local/bin/agentbox-entrypoint
 COPY update-orca.sh /usr/local/bin/update-orca
