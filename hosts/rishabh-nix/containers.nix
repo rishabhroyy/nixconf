@@ -24,6 +24,10 @@ let
       # capped tailnet clients at ~1 MB/s (2026-12-13; host tailscaled did
       # 3+ MB/s on the same path). Kernel TUN, inside the sidecar's own netns.
       TS_USERSPACE = "false";
+      # Default is the image's iptables-legacy, which this nftables-only
+      # kernel rejects ("can't initialize iptables table `filter'"), failing
+      # router config on every start. nftables mode uses netlink, no binary.
+      TS_DEBUG_FIREWALL_MODE = "nftables";
     };
     volumes = [
       "/var/lib/tailscale-${name}:/var/lib/tailscale"
