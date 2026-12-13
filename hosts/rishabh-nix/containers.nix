@@ -20,13 +20,17 @@ let
       TS_HOSTNAME = name;
       TS_STATE_DIR = "/var/lib/tailscale";
       TS_SERVE_CONFIG = "/config/serve.json";
+      # The image defaults to userspace networking (gVisor netstack), which
+      # capped tailnet clients at ~1 MB/s (2026-12-13; host tailscaled did
+      # 3+ MB/s on the same path). Kernel TUN, inside the sidecar's own netns.
+      TS_USERSPACE = "false";
     };
     volumes = [
-      "/dev/net/tun:/dev/net/tun"
       "/var/lib/tailscale-${name}:/var/lib/tailscale"
       "${tsServe port}:/config/serve.json:ro"
     ];
     extraOptions = [
+      "--device=/dev/net/tun"
       "--cap-add=NET_ADMIN"
       "--cap-add=NET_RAW"
     ];
