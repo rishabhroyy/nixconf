@@ -1,25 +1,28 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
-  # HTTPS for each sidecar: https://<app>.<tailnet>.ts.net -> the app's local port.
-  # `tailscale serve` is tailnet-only (public exposure would need Funnel, which is never
-  # enabled here). Plain http://<app> keeps going through each stack's Caddy proxy on :80
-  # (except samechan: HTTPS only, see below).
+  # HTTPS for each stack: https://<app>.<tailnet>.ts.net. Tailnet-only, never Funnel.
+  # Each stack's Caddy terminates TLS with a cert it fetches from its sidecar's tailscaled
+  # (shared socket below), on :443 and plain http://<app> on :80. Not `tailscale serve`:
+  # that terminates TCP in tailscaled's gVisor netstack even in kernel-TUN mode, ~0.5 MB/s
+  # vs ~3 MB/s through Caddy on the same path (2026-12-13). samechan is the exception, below.
   tsServe = port: pkgs.writeText "ts-serve-${toString port}.json" (builtins.toJSON {
     TCP."443".HTTPS = true;
     Web."\${TS_CERT_DOMAIN}:443".Handlers."/".Proxy = "http://127.0.0.1:${toString port}";
   });
 
-  # One Tailscale sidecar per stack (`name` becomes its tailnet hostname, and
-  # `port` is what HTTPS serves). Every container of the stack joins its
-  # network namespace with --network=container:tailscale-<name>.
-  sidecar = name: port: extra: {
+  # One Tailscale sidecar per stack (`name` becomes its tailnet hostname).
+  # `serve` is a port for `tailscale serve` HTTPS, or null when the stack's
+  # Caddy does HTTPS. Every container of the stack joins its network
+  # namespace with --network=container:tailscale-<name>.
+  sidecar = name: serve: extra: {
     image = "tailscale/tailscale:latest";
     environmentFiles = [ config.sops.templates."tailscale.env".path ];
     environment = {
       TS_HOSTNAME = name;
       TS_STATE_DIR = "/var/lib/tailscale";
-      TS_SERVE_CONFIG = "/config/serve.json";
+      # Default path, so Caddy's Tailscale cert lookup finds it in the shared dir.
+      TS_SOCKET = "/var/run/tailscale/tailscaled.sock";
       # The image defaults to userspace networking (gVisor netstack), which
       # capped tailnet clients at ~1 MB/s (2026-12-13; host tailscaled did
       # 3+ MB/s on the same path). Kernel TUN, inside the sidecar's own netns.
@@ -28,11 +31,13 @@ let
       # kernel rejects ("can't initialize iptables table `filter'"), failing
       # router config on every start. nftables mode uses netlink, no binary.
       TS_DEBUG_FIREWALL_MODE = "nftables";
+    } // lib.optionalAttrs (serve != null) {
+      TS_SERVE_CONFIG = "/config/serve.json";
     };
     volumes = [
       "/var/lib/tailscale-${name}:/var/lib/tailscale"
-      "${tsServe port}:/config/serve.json:ro"
-    ];
+      "/run/tailscale-${name}:/var/run/tailscale"
+    ] ++ lib.optional (serve != null) "${tsServe serve}:/config/serve.json:ro";
     extraOptions = [
       "--device=/dev/net/tun"
       "--cap-add=NET_ADMIN"
@@ -40,12 +45,31 @@ let
     ];
   } // extra;
 
-  # Plain http://<name> on :80, proxied to the app's port inside the sidecar.
+  # https://<name>.<tailnet>.ts.net on :443 and plain http://<name> on :80,
+  # both proxied to the app's port inside the sidecar. The https:// catch-all
+  # only ever gets certs from tailscaled (on-demand, no ACME), so the tailnet
+  # name never has to be written down here.
   proxy = name: port: {
     image = "caddy:alpine";
     dependsOn = [ "tailscale-${name}" ];
     extraOptions = [ "--network=container:tailscale-${name}" ];
-    cmd = [ "caddy" "reverse-proxy" "--from" ":80" "--to" "127.0.0.1:${toString port}" ];
+    volumes = [
+      "/run/tailscale-${name}:/var/run/tailscale"
+      "${pkgs.writeText "Caddyfile-${name}" ''
+        {
+        	admin off
+        }
+        https:// {
+        	tls {
+        		get_certificate tailscale
+        	}
+        	reverse_proxy 127.0.0.1:${toString port}
+        }
+        http:// {
+        	reverse_proxy 127.0.0.1:${toString port}
+        }
+      ''}:/etc/caddy/Caddyfile:ro"
+    ];
   };
 
   # hokago and hokago-worker see the same config and library.
@@ -63,6 +87,15 @@ in
     "d /var/lib/samechan 0700 1000 1000 -"
     "d /var/lib/samechan-hindsight 0700 root root -" # Hindsight's Postgres
   ];
+
+  # BBR + fq: cubic backs off hard on jittery remote paths (tailnet RTT
+  # swung 18-150 ms on 2026-12-13). Container netns inherit init_net's
+  # congestion control when created, so sidecars pick it up on (re)start.
+  boot.kernelModules = [ "tcp_bbr" ];
+  boot.kernel.sysctl = {
+    "net.core.default_qdisc" = "fq";
+    "net.ipv4.tcp_congestion_control" = "bbr";
+  };
 
   # Enable Docker
   virtualisation.docker.enable = true;
@@ -84,7 +117,7 @@ in
     # ---------------------------------------------------------
     # Immich
     # ---------------------------------------------------------
-    tailscale-immich = sidecar "immich" 2283 {
+    tailscale-immich = sidecar "immich" null {
       ports = [ "2283:2283" ];
     };
 
@@ -158,7 +191,7 @@ in
     # ---------------------------------------------------------
     # Hokago
     # ---------------------------------------------------------
-    tailscale-hokago = sidecar "hokago" 3000 {
+    tailscale-hokago = sidecar "hokago" null {
       # Loopback-only -- 127.0.0.1, never 0.0.0.0 or the LAN IP. A
       # narrower binding than routing through the Tailscale sidecar
       # below: nothing running directly on this host needs to leave the
@@ -260,7 +293,7 @@ in
     # ---------------------------------------------------------
     # Portainer
     # ---------------------------------------------------------
-    tailscale-portainer = sidecar "portainer" 9000 { };
+    tailscale-portainer = sidecar "portainer" null { };
 
     portainer = {
       image = "portainer/portainer-ce:latest";
@@ -279,7 +312,7 @@ in
     # ---------------------------------------------------------
     # Copyparty
     # ---------------------------------------------------------
-    tailscale-copyparty = sidecar "copyparty" 3923 { };
+    tailscale-copyparty = sidecar "copyparty" null { };
 
     copyparty = {
       image = "copyparty/ac:latest";
@@ -394,8 +427,8 @@ in
       ];
     };
 
-    # No plain-http proxy for samechan: HTTPS via `tailscale serve` only, the one path that
-    # sets Tailscale-User-Login, which samechan's optional tailnet lock checks (an :80
+    # No Caddy for samechan: HTTPS via `tailscale serve` only (its sidecar passes 8787), the
+    # one path that sets Tailscale-User-Login, which samechan's optional tailnet lock checks (an :80
     # proxy would pass a forged header straight through).
 
   };
