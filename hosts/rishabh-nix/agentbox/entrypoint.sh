@@ -37,7 +37,7 @@ for _ in $(seq 1 30); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 1; done
       # Percent of the whole machine, like the dashboard's average load.
       cpu="$(awk -v a="$cpu_prev" -v b="$cpu_now" -v n="$(nproc)" 'BEGIN {
         split(a, x, " "); split(b, y, " "); dt = (y[1] - x[1]) / 1000
-        printf "%.1f", dt > 0 ? (y[2] - x[2]) / dt / n * 100 : 0 }')"
+        printf("%.1f", (dt > 0 ? (y[2] - x[2]) / dt / n * 100 : 0)) }')"
     fi
     cpu_prev="$cpu_now"
     printf '{"t":%s,"working":%s,"mem":%s,"memMax":%s,"cpu":%s}\n' \
