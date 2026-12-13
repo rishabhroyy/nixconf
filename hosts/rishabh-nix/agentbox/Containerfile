@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo ca-certificates curl wget gnupg git git-lfs gh openssh-client \
       jq ripgrep fd-find tmux less nano procps psmisc lsof unzip zip xz-utils \
       build-essential python3 python3-venv python3-pip \
-      openjdk-25-jdk nodejs npm ffmpeg \
+      nodejs npm \
       sway xwayland libgl1-mesa-dri libegl1 libgl1 libglx-mesa0 mesa-vulkan-drivers \
  && rm -rf /var/lib/apt/lists/*
 
