@@ -104,7 +104,11 @@ let
   update = pkgs.writeShellScript "agentbox-update" ''
     set -uo pipefail
     ${common}
-    systemctl is-active -q agentbox.service || { echo "agentbox isn't running"; exit 0; }
+    # Up means its status is fresh, not just the unit active: the unit is
+    # active the moment it starts, and returning from Windows starts it in
+    # the same second as this timer's catch-up run.
+    T="$(jq -r '.t // 0' /run/agentbox/status.json 2>/dev/null || echo 0)"
+    [ $(( $(date +%s) - T )) -lt 20 ] || { echo "agentbox isn't up yet, trying again later"; exit 0; }
     U=/run/agentbox/update.json
     if [ "''${1:-}" != --force ]; then
       # Once a day (the timer tries 5 times a night).
