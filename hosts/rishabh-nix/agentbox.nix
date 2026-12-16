@@ -76,6 +76,9 @@ let
         -p ${toString orcaPort}:${toString orcaPort} \
         --log-driver k8s-file --log-opt path=${root}/logs/agentbox.log --log-opt max-size=50mb \
         ${image}
+      # Earlier agentbox images are still tagged, so prune alone keeps them.
+      p images --format '{{.Repository}}:{{.Tag}}' --filter reference=localhost/agentbox \
+        | grep -vxF ${image} | xargs -r runuser -u agent -- podman rmi >/dev/null 2>&1 || true
       p image prune -f >/dev/null || true
     fi
     exec runuser -u agent -- podman start --attach agentbox
