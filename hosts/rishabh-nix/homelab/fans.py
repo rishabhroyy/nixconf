@@ -6,7 +6,7 @@ NZXT CAM runs these in Windows; this repeats its schedule from the CAM export
 
     08:01-21:59  "Performance": fan1, fan2 on CPU temp, fan3 on CPU or GPU
     22:00-08:00  "Night":       quiet CPU curves, fan3 off until the GPU hits
-                                55 C or the CPU 75 C
+                                55 C or the CPU 80 C
 
 fan3 follows the GPU in CAM. Here it takes whichever of CPU and GPU asks
 for more: in homelab mode the CPU does most of the work (agents,
@@ -27,25 +27,30 @@ import time
 from collections import deque
 from datetime import datetime
 
-# (temp C, duty %), linear in between, flat outside. CAM's built-in fan
-# preset for Performance; Night is the custom profile, 5 C steps collapsed.
-PERFORMANCE = [(35, 50), (60, 100)]
-NIGHT_CPU1 = [(55, 18), (60, 27), (70, 27), (75, 50), (80, 50), (85, 100)]
-NIGHT_CPU2 = [(50, 18), (55, 27), (70, 27), (75, 50), (80, 50), (85, 100)]
-NIGHT_GPU3 = [(55, 0), (60, 100)]
-# Ours, not CAM's: fan3 stays off at night unless the CPU is really hot
-# (a Ryzen idles at 45-55 C, so CAM's 55 C step would wake it constantly).
-NIGHT_CPU3 = [(75, 0), (85, 100)]
+# (temp C, duty %), linear in between, flat outside.
+#
+# GPU curves are CAM's: the 6700 XT is passed through, so CAM reads its real
+# temperature in Windows too. CPU curves are not: Windows is a VM with no
+# CPU sensor, so CAM's CPU curves sat at their floor (50% day, 18% night),
+# and that's what the fans sound like normally. On the host the 5800X's
+# Tctl is real and idles at 60-70 C, where CAM's Performance curve is 100%
+# (all fans flat out from 08:01, 2026-12-16). So the CPU curves keep those
+# floors through a normal idle and only ramp toward the 5800X's 90 C limit.
+GPU_DAY = [(35, 50), (60, 100)]  # CAM Performance preset
+GPU_NIGHT = [(55, 0), (60, 100)]  # CAM Night, fan3
+CPU_DAY = [(72, 50), (85, 100)]
+CPU_NIGHT = [(72, 18), (80, 30), (88, 100)]
+CPU_NIGHT_FAN3 = [(80, 0), (88, 100)]  # fan3 stays off at night unless really hot
 # fan -> {temperature source: (day curve, night curve)}; the highest duty wins.
 FANS = {
-    1: {"cpu": (PERFORMANCE, NIGHT_CPU1)},
-    2: {"cpu": (PERFORMANCE, NIGHT_CPU2)},
-    3: {"cpu": (PERFORMANCE, NIGHT_CPU3), "gpu": (PERFORMANCE, NIGHT_GPU3)},
+    1: {"cpu": (CPU_DAY, CPU_NIGHT)},
+    2: {"cpu": (CPU_DAY, CPU_NIGHT)},
+    3: {"cpu": (CPU_DAY, CPU_NIGHT_FAN3), "gpu": (GPU_DAY, GPU_NIGHT)},
 }
 SAFE = 60  # % when a temperature can't be read, and on exit (until CAM takes over)
-# Spin-down delay: the curve follows the hottest reading of the last 30 s,
-# so a temperature sitting on a step (fan3 at 55-60 C at night) doesn't
-# flap the fan on and off every 2 s.
+# Curves follow the average of the last 30 s: the 5800X spikes 10-15 C for
+# a few seconds at a time, and following each spike (or holding its peak)
+# kept the fans surging. Sustained load still gets through within 30 s.
 HOLD = 15  # samples of 2 s
 
 
@@ -59,14 +64,14 @@ def duty(curve, temp):
 
 
 def fan_duty(curves, recent, night):
-    """Highest duty any of the fan's sources asks for, each at its hottest
-    reading of the last 30 s. SAFE if a source can't be read right now."""
+    """Highest duty any of the fan's sources asks for, each at its average
+    over the last 30 s. SAFE if a source can't be read right now."""
     out = 0
     for src, (day_curve, night_curve) in curves.items():
         if not recent[src] or recent[src][-1] is None:
             return SAFE
-        hottest = max(t for t in recent[src] if t is not None)
-        out = max(out, duty(night_curve if night else day_curve, hottest))
+        temps = [t for t in recent[src] if t is not None]
+        out = max(out, duty(night_curve if night else day_curve, sum(temps) / len(temps)))
     return out
 
 
@@ -149,19 +154,19 @@ def run(gpu):
 
 
 def selftest():
-    assert duty(PERFORMANCE, 20) == 50 and duty(PERFORMANCE, 35) == 50
-    assert duty(PERFORMANCE, 47.5) == 75 and duty(PERFORMANCE, 90) == 100
-    assert duty(NIGHT_CPU1, 40) == 18 and duty(NIGHT_CPU1, 65) == 27 and duty(NIGHT_CPU1, 82.5) == 75
-    assert duty(NIGHT_CPU2, 55) == 27
-    assert duty(NIGHT_GPU3, 41) == 0 and duty(NIGHT_GPU3, 55) == 0 and duty(NIGHT_GPU3, 60) == 100
+    assert duty(GPU_DAY, 20) == 50 and duty(GPU_DAY, 47.5) == 75 and duty(GPU_DAY, 90) == 100
+    assert duty(GPU_NIGHT, 41) == 0 and duty(GPU_NIGHT, 60) == 100
+    # The 5800X's normal idle keeps the Windows-like floors.
+    assert duty(CPU_DAY, 67) == 50 and duty(CPU_NIGHT, 67) == 18 and duty(CPU_NIGHT_FAN3, 70) == 0
+    assert duty(CPU_DAY, 85) == 100 and duty(CPU_NIGHT, 88) == 100 and duty(CPU_NIGHT, 76) == 24
     r = lambda *temps: deque(temps, maxlen=HOLD)
     fan3 = FANS[3]
-    assert fan_duty(fan3, {"cpu": r(50), "gpu": r(41)}, night=True) == 0       # quiet night
-    assert fan_duty(fan3, {"cpu": r(80), "gpu": r(41)}, night=True) == 50      # hot CPU wakes it
-    assert fan_duty(fan3, {"cpu": r(50), "gpu": r(62)}, night=True) == 100     # CAM's GPU rule
-    assert fan_duty(fan3, {"cpu": r(47.5), "gpu": r(30)}, night=False) == 75   # day: hotter wins
-    assert fan_duty(fan3, {"cpu": r(70, 40), "gpu": r(30)}, night=False) == 100  # holds the 30 s peak
-    assert fan_duty(fan3, {"cpu": r(50), "gpu": r(None)}, night=True) == SAFE
+    assert fan_duty(fan3, {"cpu": r(67), "gpu": r(36)}, night=True) == 0        # quiet night
+    assert fan_duty(fan3, {"cpu": r(84), "gpu": r(36)}, night=True) == 50       # hot CPU wakes it
+    assert fan_duty(fan3, {"cpu": r(67), "gpu": r(62)}, night=True) == 100      # CAM's GPU rule
+    assert fan_duty(fan3, {"cpu": r(67), "gpu": r(36)}, night=False) == 52      # day idle: GPU curve, ~50%
+    assert fan_duty(FANS[1], {"cpu": r(67, 67, 67, 81)}, night=True) == 18      # a spike is averaged out
+    assert fan_duty(fan3, {"cpu": r(67), "gpu": r(None)}, night=True) == SAFE
     at = lambda h, m: datetime(2026, 12, 16, h, m)
     assert is_night(at(22, 0)) and is_night(at(2, 0)) and is_night(at(8, 0))
     assert not is_night(at(8, 1)) and not is_night(at(12, 0)) and not is_night(at(21, 59))
