@@ -461,6 +461,9 @@ in
     serviceConfig = {
       Restart = "always";
       RestartSec = "3s";
+      # A wedged kiosk held up Start Windows for the default 90 s
+      # (2026-12-16); there's nothing in it worth waiting for.
+      TimeoutStopSec = "10s";
     };
   };
 

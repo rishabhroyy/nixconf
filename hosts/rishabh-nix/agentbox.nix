@@ -167,6 +167,8 @@ in
       ExecStop = "${pkgs.util-linux}/bin/runuser -u agent -- ${pkgs.podman}/bin/podman stop -t 30 agentbox";
       Environment = "XDG_RUNTIME_DIR=/run/user/${toString uid}";
       Restart = "on-failure";
+      # podman start --attach exits 143 on the stop's SIGTERM; that's a clean stop.
+      SuccessExitStatus = "143";
       RestartSec = "10s";
       TimeoutStartSec = "30min"; # the first image build
       TimeoutStopSec = "60s";
