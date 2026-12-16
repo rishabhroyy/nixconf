@@ -467,6 +467,28 @@ in
     };
   };
 
+  # NZXT CAM's fan curves and day/night schedule while Windows is off
+  # (homelab/fans.py). The controller's USB comes back with the handoff and
+  # the in-kernel nzxt-smart2 driver takes it; Windows' CAM drives it again
+  # once this stops (fans at 60% in between).
+  systemd.services.homelab-fans = {
+    description = "NZXT fan curves (CAM's schedule) in homelab mode";
+    wantedBy = [ "homelab.target" ];
+    partOf = [ "homelab.target" ];
+    unitConfig.ConditionPathExists = "!${windowsMarker}";
+    serviceConfig = {
+      ExecStart = "${pkgs.python3}/bin/python3 ${./homelab/fans.py} --gpu ${gpu}";
+      Restart = "always";
+      RestartSec = "5s";
+      # Root only for the sysfs writes; /sys stays writable under strict.
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateNetwork = true;
+      NoNewPrivileges = true;
+    };
+  };
+
   # ---------------------------------------------------------
   # Dashboard (kiosk + remote control)
   # ---------------------------------------------------------
