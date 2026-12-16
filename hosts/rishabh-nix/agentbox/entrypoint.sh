@@ -3,7 +3,9 @@
 # the Orca server (which runs the agents). /status is /run/agentbox on the host.
 set -u
 . /etc/profile.d/agentbox.sh
-trap 'kill 0' TERM INT
+# Reset first: kill 0 signals this shell too, and re-entering the trap
+# recursed until bash segfaulted on every container stop.
+trap 'trap - TERM INT; kill 0' TERM INT
 mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
 mkdir -p "$HOME/.local/bin"
 

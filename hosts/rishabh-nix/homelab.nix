@@ -389,7 +389,12 @@ in
       ) &
 
       until curl -sf -o /dev/null http://127.0.0.1/; do sleep 1; done
-      exec ${pkgs.chromium}/bin/chromium \
+      # Restarted when it dies, not exec'd: Chromium crashed (SIGTRAP in
+      # WaylandToplevelWindow::SetWindowGeometry) when the picked monitor
+      # switched off and the page moved to the other one, 2026-12-16; cage
+      # didn't exit with it, so the screen stayed blank with only a cursor.
+      while :; do
+      ${pkgs.chromium}/bin/chromium \
         --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs \
         --disable-infobars --disable-features=Translate --password-store=basic \
         --check-for-update-interval=31536000 \
@@ -399,6 +404,9 @@ in
         --disable-background-timer-throttling --disable-renderer-backgrounding \
         --disable-backgrounding-occluded-windows \
         http://127.0.0.1/
+      echo "kiosk: chromium exited ($?), restarting"
+      sleep 2
+      done
     '';
   };
 
