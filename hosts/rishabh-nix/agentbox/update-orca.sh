@@ -24,8 +24,13 @@ ln -sfn "$dir/current/bin/orca-ide" "$HOME/.local/bin/orca-ide"
 echo "orca server: installed $ver"
 [ -n "$prev" ] || exit 0   # first install: the entrypoint starts it next
 
-pkill -f 'orca-ide serve' || true
-up() { (exec 3<>/dev/tcp/127.0.0.1/6768) 2>/dev/null; }
+# The server runs as node processes from its version's directory (never
+# named orca-ide): the CLI's `serve` and the orcad-server it starts. The
+# terminal daemon is left alone, so open terminals survive the restart.
+stop_server() { pkill -f 'orcad/(out/cli/index\.js serve|orcad-server\.js)' || true; }
+# Up means the new version itself is serving, not just something on the port.
+up() { pgrep -f "$dir/$ver/orcad/orcad-server\.js" >/dev/null && (exec 3<>/dev/tcp/127.0.0.1/6768) 2>/dev/null; }
+stop_server
 for _ in $(seq 1 30); do
   sleep 2
   if up; then
@@ -38,6 +43,6 @@ for _ in $(seq 1 30); do
   fi
 done
 ln -sfn "$prev" "$dir/current"
-pkill -f 'orca-ide serve' || true
+stop_server
 echo "orca server: $ver didn't come up, rolled back to $(basename "$prev")" >&2
 exit 1
