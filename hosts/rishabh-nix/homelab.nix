@@ -436,6 +436,14 @@ in
     };
   };
 
+  # tty1 belongs to the kiosk. getty.target wants a login on tty1, so a
+  # switch that starts getty.target's wants started it, and cage (which
+  # conflicts with it) stopped: deploys left a bare login on the monitor.
+  # Not needed while Windows runs either: the GPU and monitors are Windows'.
+  # The local login is tty9 (homelab-shell).
+  systemd.services."getty@tty1".enable = false;
+  systemd.services."autovt@tty1".enable = false;
+
   systemd.services.cage-tty1 = {
     wantedBy = [ "homelab.target" ];
     partOf = [ "homelab.target" ];
