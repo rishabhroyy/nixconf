@@ -137,7 +137,9 @@ in
       environment = {
         # Sidecar containers share tailscale-immich's network namespace,
         # so container-name DNS doesn't resolve -- must use 127.0.0.1.
-        IMMICH_MACHINE_LEARNING_URL = "http://127.0.0.1:3003";
+        # v4: IMMICH_MACHINE_LEARNING_URL is deprecated; this locks the
+        # setting in the web UI (env > config file > UI).
+        IMMICH_CONFIG_MACHINE_LEARNING_URLS = "http://127.0.0.1:3003";
       };
       volumes = [
         "/home/rishabh/immich/photos:/usr/src/app/upload"
@@ -146,6 +148,8 @@ in
         # stored in Immich's database don't change.
         "/mnt/ssd/immich/thumbs:/usr/src/app/upload/thumbs"
         "/mnt/ssd/immich/encoded-video:/usr/src/app/upload/encoded-video"
+        # v4: ephemeral, re-downloadable data (reverse geocoding first).
+        "/mnt/ssd/immich/cache:/cache"
         "/mnt/data4/Photos/Photos/iPhone_Photos:/usr/src/app/external/iphone_photoprism_backup:ro"
         "/mnt/data4/Photos/cameras:/usr/src/app/external/camera_ssd:ro"
       ];
@@ -159,16 +163,13 @@ in
         "--device=nvidia.com/gpu=all"
       ];
       environmentFiles = [ config.sops.templates."immich.env".path ];
-      # v3.3.0+: re-exported (numerically identical) models in an optimized
-      # format -- faster, less VRAM, no re-run of jobs needed.
-      environment.MACHINE_LEARNING_MODEL_REVISION = "v2";
       volumes = [
         "/mnt/ssd/immich/model-cache:/cache"
       ];
     };
 
     immich-redis = {
-      image = "registry.hub.docker.com/library/redis:6.2-alpine@sha256:84882e87b54734154586e5f8abd4dce69fe7311315e2fc6d67c29614c8de2672";
+      image = "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7";
       dependsOn = [ "tailscale-immich" ];
       extraOptions = [
         "--network=container:tailscale-immich"
@@ -176,7 +177,9 @@ in
     };
 
     immich-database = {
-      image = "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0";
+      # -upgrade tag migrates the pg14 data dir to pg19 in place on first
+      # start. Can drop the suffix later; not required.
+      image = "ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade";
       dependsOn = [ "tailscale-immich" ];
       extraOptions = [
         "--network=container:tailscale-immich"
