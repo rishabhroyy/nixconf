@@ -177,9 +177,9 @@ in
     };
 
     immich-database = {
-      # -upgrade tag migrates the pg14 data dir to pg19 in place on first
-      # start. Can drop the suffix later; not required.
-      image = "ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade";
+      # Cluster lives in data/19 since the pg14 -> pg19 upgrade (Dec 2026);
+      # the entrypoint finds it there.
+      image = "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:863f1c5e9c787db7f8f3e3317eec2207d64d56e4798ef66b5cc7462f11e5cef4";
       dependsOn = [ "tailscale-immich" ];
       extraOptions = [
         "--network=container:tailscale-immich"
