@@ -27,6 +27,11 @@ let
       # capped tailnet clients at ~1 MB/s (2026-12-13; host tailscaled did
       # 3+ MB/s on the same path). Kernel TUN, inside the sidecar's own netns.
       TS_USERSPACE = "false";
+      # Kernel mode points the shared netns at 100.100.100.100 (host's
+      # resolv.conf), but the image defaults accept-dns off, so that resolver
+      # has no upstreams and SERVFAILs every public name (2026-12-18: hokago
+      # metadata lookups all failing). Accept the tailnet's resolvers.
+      TS_ACCEPT_DNS = "true";
       # Default is the image's iptables-legacy, which this nftables-only
       # kernel rejects ("can't initialize iptables table `filter'"), failing
       # router config on every start. nftables mode uses netlink, no binary.
