@@ -17,6 +17,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sway xwayland libgl1-mesa-dri libegl1 libgl1 libglx-mesa0 mesa-vulkan-drivers \
  && rm -rf /var/lib/apt/lists/*
 
+# Agents' own npm installs skip versions under 7 days old (hijacked releases
+# are usually caught and pulled within days). Needs a recent npm 11; older npm
+# ignores the key, and the nightly update passes --before instead.
+RUN echo 'min-release-age=7' >> /etc/npmrc
+
 # Ubuntu's image ships uid 1000 as "ubuntu"; podman maps the host's agent
 # user onto it (--userns keep-id:uid=1000), so files in /home/dev are owned
 # by agent on the host. Passwordless sudo is fine: root here is still only

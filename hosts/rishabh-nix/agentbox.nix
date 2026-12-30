@@ -123,7 +123,10 @@ let
     {
       date
       p exec -u root agentbox sh -c 'apt-get update -q && apt-get -y -q -o Dpkg::Options::=--force-confold full-upgrade && apt-get -y -q autoremove && apt-get clean' &&
-      p exec agentbox bash -lc 'claude update && npm -g update && update-orca'
+      # --before: only versions at least 7 days old, so a freshly hijacked
+      # release (the 2026 npm worms) gets caught and pulled before we take it.
+      # Works on any npm, unlike min-release-age in the image's /etc/npmrc.
+      p exec agentbox bash -lc 'claude update && npm -g update --before="$(date -u -d "7 days ago" +%FT%TZ)" && update-orca'
     } > "$LOG" 2>&1
     RC=$?
     if [ $RC = 0 ]; then MSG=""; else MSG="$(tail -n1 "$LOG" | tr -d '"\\' | cut -c1-120)"; fi
